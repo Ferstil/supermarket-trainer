@@ -1,15 +1,27 @@
 import ctypes
 import io
+import json
 import math
+import os
 import struct
+import subprocess
+import sys
 import threading
 import time
+import urllib.request
 import wave
 import winsound
 import customtkinter as ctk
 import keyboard
 import pymem
 import pymem.process
+
+# === KONFIGURACJA WERSJI I AUTO-UPDATERA ===
+AKTUALNA_WERSJA = "5.2"
+URL_VERSION_JSON = (
+    "https://githubusercontent.com"
+)
+# ===========================================
 
 # === KONFIGURACJA POINTERÓW (UnityPlayer.dll) ===
 NAZWA_PROCESU = "Supermarket Together.exe"
@@ -32,9 +44,9 @@ class ProTrainer(ctk.CTk):
   def __init__(self):
     super().__init__()
 
-    self.title("SUPERMARKET TOGETHER // EXTERNAL TRAINER")
-    self.geometry("480x640")
-    self.minsize(460, 580)
+    self.title(f"SUPERMARKET TOGETHER // TRAINER v{AKTUALNA_WERSJA}")
+    self.geometry("480x670")
+    self.minsize(460, 610)
     self.configure(fg_color="#0b0c10")
 
     self.pm = None
@@ -42,6 +54,11 @@ class ProTrainer(ctk.CTk):
     self.adres_bazy_gamedata = None
     self.w_pelni_polaczono = False
     self.kat_kolo = 0
+
+    self.nowa_wersja_dostepna = None
+    self.url_nowego_exe = None
+    self.opis_aktualizacji = ""
+    self.pobieranie_w_toku = False
 
     self.stan_etap_tekst = "Oczekiwanie na uruchomienie gry..."
     self.stan_etap_podtytul = "Uruchom Supermarket Together na Steam"
@@ -55,6 +72,9 @@ class ProTrainer(ctk.CTk):
         "timer": {"aktywne": False, "wartosc": 8.0},
     }
 
+    self.tempo_czasu = 1.0
+    self.ostatni_odczyt_timera = None
+
     self.bind_dodaj_kase = None
     self.bind_zamroz_kase = None
     self.bind_zamroz_czas = None
@@ -66,8 +86,9 @@ class ProTrainer(ctk.CTk):
 
     self.pokaz_ekran_ladowania()
 
-    self.watek = threading.Thread(target=self.petla_w_tle, daemon=True)
-    self.watek.start()
+    threading.Thread(target=self.petla_w_tle, daemon=True).start()
+    threading.Thread(target=self.sprawdz_aktualizacje, daemon=True).start()
+
     self.animuj_ladowanie()
     self.odswiez_ekran()
 
@@ -94,7 +115,7 @@ class ProTrainer(ctk.CTk):
 
     ctk.CTkLabel(
         center_box,
-        text="EXTERNAL TRAINER v5.0 ULTIMATE",
+        text=f"EXTERNAL TRAINER v{AKTUALNA_WERSJA}",
         font=ctk.CTkFont(size=10, weight="bold"),
         text_color="#00e676",
     ).pack(pady=(0, 18))
@@ -139,7 +160,18 @@ class ProTrainer(ctk.CTk):
         text_color="#8b949e",
         wraplength=330,
     )
-    self.lbl_load_opis.pack(pady=(0, 26))
+    self.lbl_load_opis.pack(pady=(0, 18))
+
+    self.btn_update_load = ctk.CTkButton(
+        center_box,
+        text="⬇ DOSTĘPNA AKTUALIZACJA — KLIKNIJ ABY POBRAĆ",
+        height=34,
+        corner_radius=8,
+        fg_color="#ff6d00",
+        hover_color="#e65100",
+        font=ctk.CTkFont(size=11, weight="bold"),
+        command=self.rozpocznij_aktualizacje,
+    )
 
   def animuj_ladowanie(self):
     if not self.w_pelni_polaczono:
@@ -179,16 +211,29 @@ class ProTrainer(ctk.CTk):
         text_color="#ffffff",
     ).pack(side="left")
 
-    ctk.CTkLabel(
+    self.btn_update_main = ctk.CTkButton(
         top_row,
-        text="v5.0 PRO",
+        text="⬇ AKTUALIZUJ",
+        width=110,
+        height=24,
+        corner_radius=6,
+        fg_color="#ff6d00",
+        hover_color="#e65100",
+        font=ctk.CTkFont(size=10, weight="bold"),
+        command=self.rozpocznij_aktualizacje,
+    )
+
+    self.lbl_badge_ver = ctk.CTkLabel(
+        top_row,
+        text=f"v{AKTUALNA_WERSJA} PRO",
         font=ctk.CTkFont(size=10, weight="bold"),
         text_color="#00e676",
         fg_color="#1b3326",
         corner_radius=6,
         padx=8,
         pady=2,
-    ).pack(side="right")
+    )
+    self.lbl_badge_ver.pack(side="right")
 
     self.lbl_status = ctk.CTkLabel(
         self.header,
@@ -362,7 +407,7 @@ class ProTrainer(ctk.CTk):
             "franczyza", self.entry_franczyza.get()
         ),
     ).pack(side="right")
-    # ================= ZAKŁADKA 2: ZEGAR DNIA =================
+    # ================= ZAKŁADKA 2: ZEGAR DNIA (TIMER + TEMPO) =================
     card_czas = ctk.CTkFrame(
         tab_czas,
         fg_color="#1a1d26",
@@ -370,10 +415,10 @@ class ProTrainer(ctk.CTk):
         border_width=1,
         border_color="#2a2f3d",
     )
-    card_czas.pack(fill="x", padx=8, pady=12)
+    card_czas.pack(fill="x", padx=8, pady=8)
 
     czas_top = ctk.CTkFrame(card_czas, fg_color="transparent")
-    czas_top.pack(fill="x", padx=14, pady=(12, 0))
+    czas_top.pack(fill="x", padx=14, pady=(10, 0))
     ctk.CTkLabel(
         czas_top,
         text="AKTUALNA GODZINA W SKLEPIE",
@@ -394,13 +439,13 @@ class ProTrainer(ctk.CTk):
     self.lbl_timer = ctk.CTkLabel(
         card_czas,
         text="--:--",
-        font=ctk.CTkFont(family="Segoe UI", size=34, weight="bold"),
+        font=ctk.CTkFont(family="Segoe UI", size=32, weight="bold"),
         text_color="#ffab40",
     )
-    self.lbl_timer.pack(pady=(6, 12))
+    self.lbl_timer.pack(pady=(2, 8))
 
     presets_czas = ctk.CTkFrame(card_czas, fg_color="transparent")
-    presets_czas.pack(fill="x", padx=14, pady=(0, 10))
+    presets_czas.pack(fill="x", padx=14, pady=(0, 8))
     for godz, tekst in [
         (8.0, "08:00 Rano"),
         (14.0, "14:00 Południe"),
@@ -409,7 +454,7 @@ class ProTrainer(ctk.CTk):
       ctk.CTkButton(
           presets_czas,
           text=tekst,
-          height=30,
+          height=28,
           corner_radius=6,
           fg_color="#232834",
           hover_color="#ff9100",
@@ -418,11 +463,11 @@ class ProTrainer(ctk.CTk):
       ).pack(side="left", fill="x", expand=True, padx=2)
 
     row_time = ctk.CTkFrame(card_czas, fg_color="transparent")
-    row_time.pack(fill="x", padx=14, pady=(0, 14))
+    row_time.pack(fill="x", padx=14, pady=(0, 12))
     self.entry_timer = ctk.CTkEntry(
         row_time,
         placeholder_text="Np. 10.5 = 10:30",
-        height=34,
+        height=32,
         corner_radius=8,
         fg_color="#12141a",
         border_color="#2a2f3d",
@@ -434,7 +479,7 @@ class ProTrainer(ctk.CTk):
         row_time,
         text="USTAW",
         width=85,
-        height=34,
+        height=32,
         corner_radius=8,
         fg_color="#ffab40",
         hover_color="#ff9100",
@@ -442,6 +487,62 @@ class ProTrainer(ctk.CTk):
         font=ctk.CTkFont(size=12, weight="bold"),
         command=lambda: self.ustaw_wartosc("timer", self.entry_timer.get()),
     ).pack(side="right")
+
+    # Karta Tempa Dnia (Wolniej / Szybciej)
+    card_tempo = ctk.CTkFrame(
+        tab_czas,
+        fg_color="#1a1d26",
+        corner_radius=12,
+        border_width=1,
+        border_color="#2a2f3d",
+    )
+    card_tempo.pack(fill="x", padx=8, pady=6)
+
+    ctk.CTkLabel(
+        card_tempo,
+        text="TEMPO UPŁYWU DNIA (Dłuższy lub krótszy dzień)",
+        font=ctk.CTkFont(size=10, weight="bold"),
+        text_color="#8b949e",
+    ).pack(anchor="w", padx=14, pady=(10, 2))
+
+    self.lbl_tempo_info = ctk.CTkLabel(
+        card_tempo,
+        text="Aktualne tempo: 1.00x (Normalnie)",
+        font=ctk.CTkFont(size=12, weight="bold"),
+        text_color="#ffffff",
+    )
+    self.lbl_tempo_info.pack(anchor="w", padx=14, pady=(0, 6))
+
+    self.slider_tempo = ctk.CTkSlider(
+        card_tempo,
+        from_=0.1,
+        to=5.0,
+        number_of_steps=49,
+        progress_color="#ffab40",
+        button_color="#ffffff",
+        command=self.zmien_tempo_czasu,
+    )
+    self.slider_tempo.set(1.0)
+    self.slider_tempo.pack(fill="x", padx=14, pady=(0, 8))
+
+    quick_tempo = ctk.CTkFrame(card_tempo, fg_color="transparent")
+    quick_tempo.pack(fill="x", padx=14, pady=(0, 12))
+    for mnoznik, opis in [
+        (0.25, "0.25x (4x dłużej)"),
+        (0.5, "0.5x (2x dłużej)"),
+        (1.0, "1.0x (Norma)"),
+        (3.0, "3.0x (Szybciej)"),
+    ]:
+      ctk.CTkButton(
+          quick_tempo,
+          text=opis,
+          height=26,
+          corner_radius=6,
+          fg_color="#232834",
+          hover_color="#ff9100",
+          font=ctk.CTkFont(size=10, weight="bold"),
+          command=lambda m=mnoznik: self.ustaw_preset_tempa(m),
+      ).pack(side="left", fill="x", expand=True, padx=2)
 
     # ================= ZAKŁADKA 3: BINDY & POMOC =================
     card_bindy = ctk.CTkFrame(
@@ -469,7 +570,6 @@ class ProTrainer(ctk.CTk):
     self.btn_b3 = self.dodaj_wiersz_binda(
         card_bindy, "Zatrzymaj / Wznów czas:", self.bind_zamroz_czas, "zamroz_czas"
     )
-
     card_info = ctk.CTkFrame(
         tab_bindy,
         fg_color="#1a1d26",
@@ -584,6 +684,79 @@ class ProTrainer(ctk.CTk):
           lambda: self.hotkey_przelacz("timer", self.sw_timer),
       )
 
+  # --- SYSTEM AUTOMATYCZNYCH AKTUALIZACJI (GITHUB) ---
+  def sprawdz_aktualizacje(self):
+    try:
+      req = urllib.request.Request(
+          URL_VERSION_JSON, headers={"User-Agent": "Mozilla/5.0"}
+      )
+      with urllib.request.urlopen(req, timeout=5) as resp:
+        dane = json.loads(resp.read().decode("utf-8"))
+        zdalna_wersja = str(dane.get("version", "")).strip()
+        if zdalna_wersja and zdalna_wersja != AKTUALNA_WERSJA:
+          self.nowa_wersja_dostepna = zdalna_wersja
+          self.url_nowego_exe = dane.get("url")
+          self.opis_aktualizacji = dane.get("opis", "")
+    except Exception:
+      pass
+
+  def rozpocznij_aktualizacje(self):
+    if self.pobieranie_w_toku or not self.url_nowego_exe:
+      return
+    self.pobieranie_w_toku = True
+    self.btn_update_load.configure(
+        text="⏳ POBIERANIE AKTUALIZACJI...", state="disabled"
+    )
+    self.btn_update_main.configure(
+        text="⏳ POBIERANIE...", state="disabled"
+    )
+    threading.Thread(target=self.pobierz_i_podmien_exe, daemon=True).start()
+
+  def pobierz_i_podmien_exe(self):
+    try:
+      if not getattr(sys, "frozen", False):
+        self.btn_update_main.configure(text="TYLKO W .EXE")
+        self.btn_update_load.configure(text="Aktualizacja działa w pliku .exe")
+        self.pobieranie_w_toku = False
+        return
+
+      aktualny_exe = sys.executable
+      folder = os.path.dirname(aktualny_exe)
+      nowy_exe = os.path.join(folder, "SupermarketTrainer_new.exe")
+      skrypt_bat = os.path.join(folder, "update_trainer.bat")
+
+      req = urllib.request.Request(
+          self.url_nowego_exe, headers={"User-Agent": "Mozilla/5.0"}
+      )
+      with urllib.request.urlopen(req, timeout=30) as resp:
+        with open(nowy_exe, "wb") as f:
+          f.write(resp.read())
+
+      bat_tresc = f"""@echo off
+timeout /t 2 /nobreak >nul
+del "{aktualny_exe}"
+move "{nowy_exe}" "{aktualny_exe}"
+start "" "{aktualny_exe}"
+del "%~f0"
+"""
+      with open(skrypt_bat, "w", encoding="utf-8") as f:
+        f.write(bat_tresc)
+
+      self.zagraj_efekt("wlacz")
+      time.sleep(0.3)
+      subprocess.Popen(
+          skrypt_bat,
+          shell=True,
+          creationflags=subprocess.CREATE_NO_WINDOW,
+      )
+      os._exit(0)
+    except Exception:
+      self.pobieranie_w_toku = False
+      self.btn_update_load.configure(
+          text="❌ BŁĄD POBIERANIA — SPRÓBUJ PONOWNIE", state="normal"
+      )
+      self.btn_update_main.configure(text="❌ BŁĄD", state="normal")
+
   def generuj_dzwiek_wav(self, nuty):
     probkowanie = 44100
     bufor = io.BytesIO()
@@ -622,7 +795,6 @@ class ProTrainer(ctk.CTk):
         daemon=True,
     ).start()
   def znajdz_baze_gamedata(self):
-    # 1. PRIORYTET: Szybki pointer z UnityPlayer.dll
     try:
       adres = self.pm.read_longlong(self.adres_startowy)
       for offset in BAZOWE_OFFSETY:
@@ -634,7 +806,6 @@ class ProTrainer(ctk.CTk):
     except Exception:
       pass
 
-    # 2. ZAPASOWE WYSZUKIWANIE (gdy aktualizacja gry zmieni bazę UnityPlayer.dll)
     try:
       class MEMORY_BASIC_INFORMATION(ctypes.Structure):
         _fields_ = [
@@ -727,6 +898,8 @@ class ProTrainer(ctk.CTk):
           else int(tekst_wartosci)
       )
       self.zapisz(klucz, val)
+      if klucz == "timer":
+        self.ostatni_odczyt_timera = val
       if self.zamrozenia[klucz]["aktywne"]:
         self.zamrozenia[klucz]["wartosc"] = val
       self.zagraj_efekt("sukces")
@@ -760,6 +933,21 @@ class ProTrainer(ctk.CTk):
       self.zamrozenia[klucz]["aktywne"] = False
       self.zagraj_efekt("wylacz")
 
+  def zmien_tempo_czasu(self, wartosc):
+    self.tempo_czasu = round(float(wartosc), 2)
+    if self.tempo_czasu < 1.0:
+      opis = f"{self.tempo_czasu:.2f}x (Dzień trwa dłużej)"
+    elif self.tempo_czasu > 1.0:
+      opis = f"{self.tempo_czasu:.2f}x (Dzień mija szybciej)"
+    else:
+      opis = "1.00x (Normalnie)"
+    self.lbl_tempo_info.configure(text=f"Aktualne tempo: {opis}")
+
+  def ustaw_preset_tempa(self, mnoznik):
+    self.slider_tempo.set(mnoznik)
+    self.zmien_tempo_czasu(mnoznik)
+    self.zagraj_efekt("sukces")
+
   def hotkey_dodaj_kase(self):
     if not self.w_pelni_polaczono or self.nasluchiwanie_binda:
       return
@@ -775,6 +963,18 @@ class ProTrainer(ctk.CTk):
     self.przelacz_zamrozenie(klucz, switch)
 
   def odswiez_ekran(self):
+    if self.nowa_wersja_dostepna and not self.pobieranie_w_toku:
+      if not self.btn_update_load.winfo_ismapped():
+        self.btn_update_load.configure(
+            text=f"⬇ AKTUALIZUJ DO v{self.nowa_wersja_dostepna}"
+        )
+        self.btn_update_load.pack(pady=(0, 20), padx=20, fill="x")
+      if not self.btn_update_main.winfo_ismapped():
+        self.btn_update_main.configure(
+            text=f"⬇ v{self.nowa_wersja_dostepna}"
+        )
+        self.btn_update_main.pack(side="right", padx=(0, 8))
+
     if self.w_pelni_polaczono:
       if not self.frame_main.winfo_ismapped():
         self.pokaz_glowne_menu()
@@ -810,6 +1010,7 @@ class ProTrainer(ctk.CTk):
           znaleziony = self.znajdz_baze_gamedata()
           if znaleziony:
             self.adres_bazy_gamedata = znaleziony
+            self.ostatni_odczyt_timera = None
             self.w_pelni_polaczono = True
             self.zagraj_efekt("wlacz")
           else:
@@ -827,29 +1028,32 @@ class ProTrainer(ctk.CTk):
 
         if self.zamrozenia["kasa"]["aktywne"]:
           self.zapisz("kasa", self.zamrozenia["kasa"]["wartosc"])
-        val_kasa = (
-            self.zamrozenia["kasa"]["wartosc"]
-            if self.zamrozenia["kasa"]["aktywne"]
-            else val_kasa
-        )
+          val_kasa = self.zamrozenia["kasa"]["wartosc"]
         self.stan_kasa_tekst = f"{val_kasa:,.2f} $".replace(",", " ")
 
         if self.zamrozenia["franczyza"]["aktywne"]:
           self.zapisz("franczyza", self.zamrozenia["franczyza"]["wartosc"])
-        val_fran = (
-            self.zamrozenia["franczyza"]["wartosc"]
-            if self.zamrozenia["franczyza"]["aktywne"]
-            else val_fran
-        )
+          val_fran = self.zamrozenia["franczyza"]["wartosc"]
         self.stan_fran_tekst = f"{val_fran} pkt"
 
         if self.zamrozenia["timer"]["aktywne"]:
           self.zapisz("timer", self.zamrozenia["timer"]["wartosc"])
-        val_timer = (
-            self.zamrozenia["timer"]["wartosc"]
-            if self.zamrozenia["timer"]["aktywne"]
-            else val_timer
-        )
+          val_timer = self.zamrozenia["timer"]["wartosc"]
+          self.ostatni_odczyt_timera = val_timer
+        else:
+          if (
+              self.ostatni_odczyt_timera is not None
+              and self.tempo_czasu != 1.0
+          ):
+            roznica = val_timer - self.ostatni_odczyt_timera
+            if 0.0 < roznica < 0.5:
+              nowy_czas = self.ostatni_odczyt_timera + (
+                  roznica * self.tempo_czasu
+              )
+              self.zapisz("timer", nowy_czas)
+              val_timer = nowy_czas
+          self.ostatni_odczyt_timera = val_timer
+
         self.stan_timer_tekst = (
             f"{int(val_timer):02d}:{int((val_timer % 1) * 60):02d}"
         )
@@ -857,6 +1061,7 @@ class ProTrainer(ctk.CTk):
       except Exception:
         self.pm = None
         self.adres_bazy_gamedata = None
+        self.ostatni_odczyt_timera = None
         self.w_pelni_polaczono = False
         for k in self.zamrozenia:
           self.zamrozenia[k]["aktywne"] = False
