@@ -1,5 +1,5 @@
 {
-  "version": "5.0",
-  "url": "Ferstil/supermarket-trainer/raw/refs/heads/main/SupermarketTrainer.exe",
-  "opis": "Pierwsza wersja z automatyczną aktualizacją"
-}
+     "version": "5.2",
+     "url": "https://raw.githubusercontent.com/Ferstil/supermarket-trainer/main/SupermarketTrainer.exe",
+     "opis": "Wersja 5.2 z automatycznym budowaniem EXE"
+   }
