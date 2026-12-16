@@ -19,8 +19,8 @@ import pymem.process
 # === KONFIGURACJA WERSJI I AUTO-UPDATERA ===
 AKTUALNA_WERSJA = "5.4"
 URL_VERSION_JSON = (
-    "https://githubusercontent.com"
-    + "Ferstil/supermarket-trainer/main/version.json"
+    "https://raw."
+    + "https://githubusercontent.com"
 )
 # ===========================================
 
