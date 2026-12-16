@@ -17,7 +17,7 @@ import pymem
 import pymem.process
 
 # === KONFIGURACJA WERSJI I AUTO-UPDATERA ===
-AKTUALNA_WERSJA = "5.2"
+AKTUALNA_WERSJA = "5.3"
 URL_VERSION_JSON = (
     "https://githubusercontent.com"
 )
