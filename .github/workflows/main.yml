@@ -1,0 +1,39 @@
+name: Automatyczne budowanie EXE
+
+on:
+  push:
+    paths:
+      - 'cheaty.py'
+      - 'version.json'
+
+permissions:
+  contents: write
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Pobranie kodu z repozytorium
+        uses: actions/checkout@v4
+
+      - name: Konfiguracja Pythona
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalacja bibliotek
+        run: |
+          pip install pyinstaller pymem customtkinter keyboard
+
+      - name: Kompilacja do SupermarketTrainer.exe
+        run: |
+          pyinstaller --onefile --noconsole --uac-admin --collect-all customtkinter --icon="ikona.ico" --name="SupermarketTrainer" cheaty.py
+
+      - name: Nadpisanie pliku EXE w repozytorium
+        run: |
+          git config user.name "GitHub Action"
+          git config user.email "action@github.com"
+          copy /Y dist\SupermarketTrainer.exe SupermarketTrainer.exe
+          git add SupermarketTrainer.exe
+          git commit -m "Automatyczna aktualizacja EXE" || exit 0
+          git push
