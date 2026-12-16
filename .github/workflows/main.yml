@@ -29,11 +29,12 @@ jobs:
         run: |
           pyinstaller --onefile --noconsole --uac-admin --collect-all customtkinter --icon="ikona.ico" --name="SupermarketTrainer" cheaty.py
 
-      - name: Nadpisanie pliku EXE w repozytorium
+            - name: Nadpisanie pliku EXE w repozytorium
         run: |
           git config user.name "GitHub Action"
           git config user.email "action@github.com"
-          copy /Y dist\SupermarketTrainer.exe SupermarketTrainer.exe
+          Copy-Item -Path "dist\SupermarketTrainer.exe" -Destination "SupermarketTrainer.exe" -Force
           git add SupermarketTrainer.exe
           git commit -m "Automatyczna aktualizacja EXE" || exit 0
           git push
+
