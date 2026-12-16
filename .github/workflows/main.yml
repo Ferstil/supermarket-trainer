@@ -22,14 +22,12 @@ jobs:
           python-version: '3.11'
 
       - name: Instalacja bibliotek
-        run: |
-          pip install pyinstaller pymem customtkinter keyboard
+        run: pip install pyinstaller pymem customtkinter keyboard
 
       - name: Kompilacja do SupermarketTrainer.exe
-        run: |
-          pyinstaller --onefile --noconsole --uac-admin --collect-all customtkinter --icon="ikona.ico" --name="SupermarketTrainer" cheaty.py
+        run: pyinstaller --onefile --noconsole --uac-admin --collect-all customtkinter --icon="ikona.ico" --name="SupermarketTrainer" cheaty.py
 
-            - name: Nadpisanie pliku EXE w repozytorium
+      - name: Nadpisanie pliku EXE w repozytorium
         run: |
           git config user.name "GitHub Action"
           git config user.email "action@github.com"
@@ -37,4 +35,3 @@ jobs:
           git add SupermarketTrainer.exe
           git commit -m "Automatyczna aktualizacja EXE" || exit 0
           git push
-
